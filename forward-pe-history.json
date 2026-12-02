@@ -4262,7 +4262,7 @@
     {
       "date": "2026-11-29",
       "asOf": "2026-11-29",
-      "retrievedAt": "2026-12-01T00:25:47.596Z",
+      "retrievedAt": "2026-12-02T09:31:59.345Z",
       "etfs": {
         "SPY": {
           "value": 17.25,
@@ -4277,7 +4277,7 @@
           "sourceUrl": "https://www.trefis.com/data/companies/SPY",
           "source": "Trefis ETF aggregate Forward P/E (analyst consensus)",
           "date": "2026-11-29",
-          "retrievedAt": "2026-12-01T00:25:47.596Z"
+          "retrievedAt": "2026-12-02T09:31:59.345Z"
         },
         "QQQ": {
           "value": 18.36,
@@ -4292,7 +4292,7 @@
           "sourceUrl": "https://www.trefis.com/data/companies/QQQ",
           "source": "Trefis ETF aggregate Forward P/E (analyst consensus)",
           "date": "2026-11-29",
-          "retrievedAt": "2026-12-01T00:25:47.596Z"
+          "retrievedAt": "2026-12-02T09:31:59.345Z"
         },
         "SMH": {
           "value": 16.53,
@@ -4307,7 +4307,7 @@
           "sourceUrl": "https://www.trefis.com/data/companies/SMH",
           "source": "Trefis ETF aggregate Forward P/E (analyst consensus)",
           "date": "2026-11-29",
-          "retrievedAt": "2026-12-01T00:25:47.596Z"
+          "retrievedAt": "2026-12-02T09:31:59.345Z"
         },
         "IGV": {
           "value": 23.94,
@@ -4322,12 +4322,12 @@
           "sourceUrl": "https://www.trefis.com/data/companies/IGV",
           "source": "Trefis ETF aggregate Forward P/E (analyst consensus)",
           "date": "2026-11-29",
-          "retrievedAt": "2026-12-01T00:25:47.596Z"
+          "retrievedAt": "2026-12-02T09:31:59.345Z"
         }
       }
     }
   ],
   "startedAt": "2026-08-25",
-  "lastUpdatedAt": "2026-12-01T00:25:47.596Z",
+  "lastUpdatedAt": "2026-12-02T09:31:59.345Z",
   "maxHoldingsPerETF": 200
 }
