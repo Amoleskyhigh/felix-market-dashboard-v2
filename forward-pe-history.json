@@ -4593,9 +4593,76 @@
           "retrievedAt": "2026-12-08T22:41:42.972Z"
         }
       }
+    },
+    {
+      "date": "2026-12-09",
+      "asOf": "2026-12-09",
+      "retrievedAt": "2026-12-11T04:49:53.500Z",
+      "etfs": {
+        "SPY": {
+          "value": 18.26,
+          "status": "partial",
+          "coverage": 0.98,
+          "coveredHoldings": 483,
+          "totalHoldings": 498,
+          "asOf": "2026-12-09",
+          "forecastPeriod": "FY1/FY2 consensus blended to 12/31/27",
+          "calculation": "ETF forward earnings yield = weighted average of each holding's (forward net income ÷ market cap) = 5.5%",
+          "result": "Forward P/E = 1 ÷ 5.5% = 18.26x",
+          "sourceUrl": "https://www.trefis.com/data/companies/SPY",
+          "source": "Trefis ETF aggregate Forward P/E (analyst consensus)",
+          "date": "2026-12-09",
+          "retrievedAt": "2026-12-11T04:49:53.500Z"
+        },
+        "QQQ": {
+          "value": 21.76,
+          "status": "partial",
+          "coverage": 0.96,
+          "coveredHoldings": 92,
+          "totalHoldings": 95,
+          "asOf": "2026-12-09",
+          "forecastPeriod": "FY1/FY2 consensus blended to 12/31/27",
+          "calculation": "ETF forward earnings yield = weighted average of each holding's (forward net income ÷ market cap) = 4.6%",
+          "result": "Forward P/E = 1 ÷ 4.6% = 21.76x",
+          "sourceUrl": "https://www.trefis.com/data/companies/QQQ",
+          "source": "Trefis ETF aggregate Forward P/E (analyst consensus)",
+          "date": "2026-12-09",
+          "retrievedAt": "2026-12-11T04:49:53.500Z"
+        },
+        "SMH": {
+          "value": 15.56,
+          "status": "partial",
+          "coverage": 0.94,
+          "coveredHoldings": 19,
+          "totalHoldings": 20,
+          "asOf": "2026-12-09",
+          "forecastPeriod": "FY1/FY2 consensus blended to 12/31/27",
+          "calculation": "ETF forward earnings yield = weighted average of each holding's (forward net income ÷ market cap) = 6.4%",
+          "result": "Forward P/E = 1 ÷ 6.4% = 15.56x",
+          "sourceUrl": "https://www.trefis.com/data/companies/SMH",
+          "source": "Trefis ETF aggregate Forward P/E (analyst consensus)",
+          "date": "2026-12-09",
+          "retrievedAt": "2026-12-11T04:49:53.500Z"
+        },
+        "IGV": {
+          "value": 23.72,
+          "status": "partial",
+          "coverage": 0.95,
+          "coveredHoldings": 98,
+          "totalHoldings": 103,
+          "asOf": "2026-12-09",
+          "forecastPeriod": "FY1/FY2 consensus blended to 12/31/27",
+          "calculation": "ETF forward earnings yield = weighted average of each holding's (forward net income ÷ market cap) = 4.2%",
+          "result": "Forward P/E = 1 ÷ 4.2% = 23.72x",
+          "sourceUrl": "https://www.trefis.com/data/companies/IGV",
+          "source": "Trefis ETF aggregate Forward P/E (analyst consensus)",
+          "date": "2026-12-09",
+          "retrievedAt": "2026-12-11T04:49:53.500Z"
+        }
+      }
     }
   ],
   "startedAt": "2026-08-25",
-  "lastUpdatedAt": "2026-12-08T22:41:42.972Z",
+  "lastUpdatedAt": "2026-12-11T04:49:53.500Z",
   "maxHoldingsPerETF": 200
 }
