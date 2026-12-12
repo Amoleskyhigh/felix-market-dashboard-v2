@@ -6,7 +6,7 @@ then write the updated market-data-snapshot.json in-place.
 
 Data sources:
   - Alpha Vantage GLOBAL_QUOTE : SPY, QQQ, SMH, IGV, SPX, IXIC
-  - Alpha Vantage TIME_SERIES_DAILY: SPY(250), QQQ/SMH/IGV(100 each)
+  - Alpha Vantage TIME_SERIES_DAILY: supplemental recent prices
   - yfinance                    : ^VIX, ^TNX, HG=F (Copper), DX-Y.NYB (DXY),
                                   Forward P/E
   - public breadth pages        : ChartRow, TradingTwoHundred, StockCharts
@@ -44,7 +44,11 @@ RATE_SLEEP = 15
 
 # Keep roughly one trading year so the SPY MA200 and all trend charts have
 # enough daily context.  Individual providers may still request fewer bars.
-MAX_CLOSES = 252
+# Keep five calendar years of trading-day data for every daily trend chart.
+# 5 years is roughly 1,260 sessions; the extra buffer handles holidays and
+# provider gaps without asking the UI to invent observations.
+FIVE_YEAR_BARS = 1260
+MAX_CLOSES = FIVE_YEAR_BARS
 PRICE_FRESH_DAYS = 3
 HY_OAS_FRESH_DAYS = 7
 SHILLER_FRESH_DAYS = 45
@@ -157,27 +161,27 @@ def yfinance_ticker(yf_symbol, period="1y", max_bars=252, label=None):
         return None, []
 
 
-def yfinance_copper(max_bars=100):
+def yfinance_copper(max_bars=FIVE_YEAR_BARS):
     """Fetch copper futures (HG=F) via yfinance."""
-    return yfinance_ticker("HG=F", period="6mo", max_bars=max_bars, label="copper HG=F")
+    return yfinance_ticker("HG=F", period="5y", max_bars=max_bars, label="copper HG=F")
 
 
-def yfinance_dxy(max_bars=252):
+def yfinance_dxy(max_bars=FIVE_YEAR_BARS):
     """
     Fetch DXY (US Dollar Index) via yfinance.
     AV's DX-Y.NYB history is unreliable/incomplete; yfinance gives clean 1-2yr daily data.
     """
-    return yfinance_ticker("DX-Y.NYB", period="2y", max_bars=max_bars, label="DXY DX-Y.NYB")
+    return yfinance_ticker("DX-Y.NYB", period="5y", max_bars=max_bars, label="DXY DX-Y.NYB")
 
 
-def yfinance_vix(max_bars=100):
+def yfinance_vix(max_bars=FIVE_YEAR_BARS):
     """Fetch VIX via yfinance. AV ^VIX stopped returning data reliably (May 2026)."""
-    return yfinance_ticker("^VIX", period="6mo", max_bars=max_bars, label="VIX ^VIX")
+    return yfinance_ticker("^VIX", period="5y", max_bars=max_bars, label="VIX ^VIX")
 
 
-def yfinance_tnx(max_bars=252):
+def yfinance_tnx(max_bars=FIVE_YEAR_BARS):
     """Fetch 10Y Treasury Yield via yfinance. AV ^TNX stopped returning data reliably (May 2026)."""
-    return yfinance_ticker("^TNX", period="2y", max_bars=max_bars, label="TNX ^TNX")
+    return yfinance_ticker("^TNX", period="5y", max_bars=max_bars, label="TNX ^TNX")
 
 
 def _breadth_date(raw):
@@ -774,13 +778,14 @@ def main():
     # GLOBAL_QUOTE is not a historical series and several index symbols return
     # only a single observation there (which previously froze five charts).
     YF_SERIES = [
-        ("SPY", "spy", 250), ("QQQ", "qqq", 100), ("SMH", "smh", 100),
-        ("IGV", "igv", 100), ("^GSPC", "spx", 100), ("^IXIC", "ixic", 100),
-        ("^SOX", "sox", 100), ("BOXX", "boxx", 100), ("QLD", "qld", 100),
-        ("QTUM", "qtum", 100),
+        ("SPY", "spy", FIVE_YEAR_BARS), ("QQQ", "qqq", FIVE_YEAR_BARS),
+        ("SMH", "smh", FIVE_YEAR_BARS), ("IGV", "igv", FIVE_YEAR_BARS),
+        ("^GSPC", "spx", FIVE_YEAR_BARS), ("^IXIC", "ixic", FIVE_YEAR_BARS),
+        ("^SOX", "sox", FIVE_YEAR_BARS), ("BOXX", "boxx", FIVE_YEAR_BARS),
+        ("QLD", "qld", FIVE_YEAR_BARS), ("QTUM", "qtum", FIVE_YEAR_BARS),
     ]
     for yf_symbol, key, max_bars in YF_SERIES:
-        price, series = yfinance_ticker(yf_symbol, period="2y", max_bars=max_bars, label=key)
+        price, series = yfinance_ticker(yf_symbol, period="5y", max_bars=max_bars, label=key)
         if series:
             set_series(snap, key, series, max_bars)
             snap[key]["currentPrice"] = price if price is not None else series[0][1]
@@ -795,10 +800,12 @@ def main():
 
     # ── 2. TIME_SERIES_DAILY (AV) ─────────────────────────────────────────────
     TS_SYMBOLS = [
-        ("SPY", "spy", 250, "full"),
-        ("QQQ", "qqq", 100, "compact"),
-        ("SMH", "smh", 100, "compact"),
-        ("IGV", "igv", 100, "compact"),
+        # yfinance above supplies the five-year history.  AV is a recent-data
+        # supplement; never let its compact response truncate that history.
+        ("SPY", "spy", FIVE_YEAR_BARS, "full"),
+        ("QQQ", "qqq", FIVE_YEAR_BARS, "compact"),
+        ("SMH", "smh", FIVE_YEAR_BARS, "compact"),
+        ("IGV", "igv", FIVE_YEAR_BARS, "compact"),
     ]
     for sym, key, max_bars, size in TS_SYMBOLS:
         log(f"TIME_SERIES_DAILY {sym} ({max_bars} bars, capped at {MAX_CLOSES}) ...")
@@ -821,15 +828,15 @@ def main():
 
     # ── 2b. VIX via yfinance ──────────────────────────────────────────────────
     log("yfinance ^VIX ...")
-    vix_price, vix_series = yfinance_vix(max_bars=100)
+    vix_price, vix_series = yfinance_vix(max_bars=FIVE_YEAR_BARS)
     if vix_series:
-        set_series(snap, "vix", vix_series, 100)
+        set_series(snap, "vix", vix_series, FIVE_YEAR_BARS)
         if "vix" not in snap:
             snap["vix"] = {}
         snap["vix"]["currentPrice"] = vix_price if vix_price else vix_series[0][1]
         log(f"VIX yfinance OK: current={snap['vix']['currentPrice']:.2f}, {len(snap['vix']['closes'])} bars stored")
     elif vix_price is not None:
-        prepend_price(snap, "vix", vix_price, now_ms, max_bars=100)
+        prepend_price(snap, "vix", vix_price, now_ms, max_bars=FIVE_YEAR_BARS)
         if "vix" not in snap:
             snap["vix"] = {}
         snap["vix"]["currentPrice"] = vix_price
@@ -839,15 +846,15 @@ def main():
 
     # ── 2c. TNX via yfinance ──────────────────────────────────────────────────
     log("yfinance ^TNX ...")
-    tnx_price, tnx_series = yfinance_tnx(max_bars=252)
+    tnx_price, tnx_series = yfinance_tnx(max_bars=FIVE_YEAR_BARS)
     if tnx_series:
-        set_series(snap, "tnx", tnx_series, 252)
+        set_series(snap, "tnx", tnx_series, FIVE_YEAR_BARS)
         if "tnx" not in snap:
             snap["tnx"] = {}
         snap["tnx"]["currentPrice"] = tnx_price if tnx_price else tnx_series[0][1]
         log(f"TNX yfinance OK: current={snap['tnx']['currentPrice']:.2f}, {len(snap['tnx']['closes'])} bars stored")
     elif tnx_price is not None:
-        prepend_price(snap, "tnx", tnx_price, now_ms, max_bars=252)
+        prepend_price(snap, "tnx", tnx_price, now_ms, max_bars=FIVE_YEAR_BARS)
         if "tnx" not in snap:
             snap["tnx"] = {}
         snap["tnx"]["currentPrice"] = tnx_price
@@ -857,14 +864,14 @@ def main():
 
     # ── 2d. COPPER via yfinance ───────────────────────────────────────────────
     log("yfinance HG=F (Copper) ...")
-    copper_price, copper_series = yfinance_copper(max_bars=100)
+    copper_price, copper_series = yfinance_copper(max_bars=FIVE_YEAR_BARS)
     if copper_series:
-        set_series(snap, "copper", copper_series, 100)
+        set_series(snap, "copper", copper_series, FIVE_YEAR_BARS)
         if "copper" not in snap:
             snap["copper"] = {}
         snap["copper"]["currentPrice"] = copper_price if copper_price else copper_series[0][1]
     elif copper_price is not None:
-        prepend_price(snap, "copper", copper_price, now_ms, max_bars=100)
+        prepend_price(snap, "copper", copper_price, now_ms, max_bars=FIVE_YEAR_BARS)
         if "copper" not in snap:
             snap["copper"] = {}
         snap["copper"]["currentPrice"] = copper_price
@@ -873,22 +880,22 @@ def main():
 
     # ── 2e. DXY via yfinance ──────────────────────────────────────────────────
     log("yfinance DX-Y.NYB (DXY) ...")
-    dxy_price, dxy_series = yfinance_dxy(max_bars=252)
+    dxy_price, dxy_series = yfinance_dxy(max_bars=FIVE_YEAR_BARS)
     if dxy_series:
-        set_series(snap, "dxy", dxy_series, 252)
+        set_series(snap, "dxy", dxy_series, FIVE_YEAR_BARS)
         if "dxy" not in snap:
             snap["dxy"] = {}
         snap["dxy"]["currentPrice"] = dxy_price if dxy_price else dxy_series[0][1]
         log(f"DXY yfinance OK: {len(snap['dxy']['closes'])} bars stored, latest={dxy_series[0][1]:.2f}")
     elif dxy_price is not None:
-        prepend_price(snap, "dxy", dxy_price, now_ms, max_bars=252)
+        prepend_price(snap, "dxy", dxy_price, now_ms, max_bars=FIVE_YEAR_BARS)
         if "dxy" not in snap:
             snap["dxy"] = {}
         snap["dxy"]["currentPrice"] = dxy_price
         log(f"DXY yfinance price-only: {dxy_price}")
     else:
         price = gq_cache.get("dxy", (None, None))[0]
-        prepend_price(snap, "dxy", price, now_ms, max_bars=252)
+        prepend_price(snap, "dxy", price, now_ms, max_bars=FIVE_YEAR_BARS)
         log("WARN DXY: yfinance failed, using GLOBAL_QUOTE fallback")
 
     # ── 2f. USD/TWD via yfinance ──────────────────────────────────────────────
@@ -901,7 +908,7 @@ def main():
             if twd_current is None or twd_current == 0:
                 twd_current = getattr(twd_info, "previous_close", None)
 
-            twd_hist = twd_ticker.history(period="6mo", interval="1d", auto_adjust=True)
+            twd_hist = twd_ticker.history(period="5y", interval="1d", auto_adjust=True)
             twd_series = []
             if not twd_hist.empty:
                 for dt_idx, row in twd_hist.iterrows():
@@ -910,16 +917,16 @@ def main():
                     if close > 0:
                         twd_series.append((ts_ms, close))
                 twd_series.sort(key=lambda x: x[0], reverse=True)
-                twd_series = twd_series[:100]
+                twd_series = twd_series[:FIVE_YEAR_BARS]
 
             if twd_series:
-                set_series(snap, "twd", twd_series, 100)
+                set_series(snap, "twd", twd_series, FIVE_YEAR_BARS)
                 if "twd" not in snap:
                     snap["twd"] = {}
                 snap["twd"]["currentPrice"] = twd_current if twd_current else twd_series[0][1]
                 log(f"yfinance TWD=X OK: current={twd_current}, {len(snap['twd']['closes'])} bars stored")
             elif twd_current is not None:
-                prepend_price(snap, "twd", twd_current, now_ms, max_bars=100)
+                prepend_price(snap, "twd", twd_current, now_ms, max_bars=FIVE_YEAR_BARS)
                 if "twd" not in snap:
                     snap["twd"] = {}
                 snap["twd"]["currentPrice"] = twd_current
@@ -1052,7 +1059,7 @@ def main():
         snap["shiller"].pop("error", None)
         snap.setdefault("sourceStatus", {})["shiller"] = "ok" if cape_fresh else "stale"
     else:
-        mark_unavailable(snap, "shiller", "Shiller PE source returned no current value")
+        mark_shiller_unavailable(snap, "Shiller PE source returned no current value")
     new_hist = cape_data.get("history", {}) if cape_live_valid else {}
     if new_hist:
         existing_raw = snap["shiller"].get("history", [])

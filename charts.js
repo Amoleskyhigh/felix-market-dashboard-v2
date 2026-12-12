@@ -38,22 +38,91 @@
         return new Date(y, m - 1, d).getTime();
     }
 
+    // ─── Synchronized cross-chart hover ───────────────────────────────────────
+    // Keep one shared x-coordinate so a hover on any chart can be compared on
+    // every other chart.  The vertical guide is drawn even when a series has
+    // no observation on that exact day; this avoids implying that missing data
+    // was interpolated.
+    let sharedHoverTime = null;
+    const syncHoverPlugin = {
+        id: 'syncHoverGuide',
+        afterEvent(chart, args) {
+            const event = args.event;
+            if (!event || !chart.scales?.x) return;
+            if (event.type === 'mouseout' || event.type === 'mouseleave') {
+                if (sharedHoverTime !== null) {
+                    sharedHoverTime = null;
+                    (window.__trendCharts || []).forEach(other => other.draw());
+                }
+                return;
+            }
+            if (!['mousemove', 'mouseenter'].includes(event.type)) return;
+            const area = chart.chartArea;
+            if (!area || event.x < area.left || event.x > area.right || event.y < area.top || event.y > area.bottom) return;
+            const next = chart.scales.x.getValueForPixel(event.x);
+            if (!Number.isFinite(next)) return;
+            if (sharedHoverTime === null || Math.abs(sharedHoverTime - next) > 1) {
+                sharedHoverTime = next;
+                (window.__trendCharts || []).forEach(other => other.draw());
+            }
+        },
+        afterDraw(chart) {
+            if (sharedHoverTime === null || !chart.scales?.x || !chart.chartArea) return;
+            const x = chart.scales.x.getPixelForValue(sharedHoverTime);
+            const { left, right, top, bottom } = chart.chartArea;
+            if (!Number.isFinite(x) || x < left || x > right) return;
+            const ctx = chart.ctx;
+            ctx.save();
+            ctx.strokeStyle = 'rgba(255, 235, 59, 0.8)';
+            ctx.lineWidth = 1;
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            ctx.moveTo(x, top);
+            ctx.lineTo(x, bottom);
+            ctx.stroke();
+            // Emphasize the nearest real observation on each dataset.
+            ctx.setLineDash([]);
+            chart.data.datasets.forEach((_, datasetIndex) => {
+                const meta = chart.getDatasetMeta(datasetIndex);
+                const nearest = meta.data.reduce((best, element) => {
+                    if (!element || !Number.isFinite(element.x) || !Number.isFinite(element.y)) return best;
+                    return !best || Math.abs(element.x - x) < Math.abs(best.x - x) ? element : best;
+                }, null);
+                if (nearest && Math.abs(nearest.x - x) <= 12) {
+                    ctx.fillStyle = '#ffeb3b';
+                    ctx.beginPath();
+                    ctx.arc(nearest.x, nearest.y, 3.5, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            });
+            ctx.restore();
+        }
+    };
+    if (typeof Chart !== 'undefined' && typeof Chart.register === 'function') Chart.register(syncHoverPlugin);
+
     // ─── Shared time-range controls ───────────────────────────────────────────
     const YEAR_MS = 365.25 * 24 * 3600 * 1000;
     let chartRange = { mode: '1y', min: null, max: null };
+    let chartDataEnd = null;
 
     function rangeBounds() {
         if (chartRange.mode === 'custom') return chartRange;
         if (chartRange.mode === 'all') return { min: undefined, max: undefined };
         const years = Number.parseInt(chartRange.mode, 10) || 1;
-        return { min: Date.now() - years * YEAR_MS, max: undefined };
+        const end = chartDataEnd || Date.now();
+        return { min: end - years * YEAR_MS, max: undefined };
     }
+
+    // Expose the active range to secondary chart modules (for example
+    // Forward P/E), without exposing mutable internal state.
+    window.__getChartRangeBounds = () => ({ ...rangeBounds() });
 
     function setChartRange(mode) {
         chartRange = { mode, min: null, max: null };
         document.querySelectorAll('.chart-range-btn[data-range]').forEach(btn =>
             btn.classList.toggle('active', btn.dataset.range === mode));
         renderCharts();
+        window.__setForwardPeRange?.(rangeBounds());
     }
 
     function applyCustomChartRange() {
@@ -63,6 +132,7 @@
         chartRange = { mode: 'custom', min: parseLocalDate(start), max: parseLocalDate(end) + 24 * 3600 * 1000 - 1 };
         document.querySelectorAll('.chart-range-btn[data-range]').forEach(btn => btn.classList.remove('active'));
         renderCharts();
+        window.__setForwardPeRange?.(rangeBounds());
     }
 
     function zoomChart(direction) {
@@ -71,6 +141,7 @@
         chartRange = { mode: String(next), min: null, max: null };
         document.querySelectorAll('.chart-range-btn[data-range]').forEach(btn => btn.classList.remove('active'));
         renderCharts();
+        window.__setForwardPeRange?.(rangeBounds());
     }
 
     function wireChartControls() {
@@ -85,8 +156,22 @@
 
     function renderCharts() {
         const d = gData;
+        const forwardCharts = (window.__trendCharts || []).filter(chart =>
+            chart?.canvas?.id?.startsWith('chart-forward-pe-'));
         chartsDrawn.forEach(c => c.destroy());
         chartsDrawn = [];
+        window.__trendCharts = forwardCharts;
+        const allTimestamps = [];
+        Object.values(d || {}).forEach(series => {
+            if (Array.isArray(series?.timestamps)) allTimestamps.push(...normalizeTs(series.timestamps));
+            if (Array.isArray(series?.dailyHistory)) series.dailyHistory.forEach(row => {
+                if (row?.date) allTimestamps.push(parseLocalDate(row.date));
+            });
+            if (Array.isArray(series?.history)) series.history.forEach(row => {
+                if (row?.date) allTimestamps.push(parseLocalDate(row.date));
+            });
+        });
+        chartDataEnd = allTimestamps.length ? Math.max(...allTimestamps) : Date.now();
 
         // SPY vs MA200
         if (d.spy || d.spx) {
@@ -98,6 +183,19 @@
                 { label:'SPY',   data: spyCloses, color:'#4fc3f7', width:1.5 },
                 { label:'MA200', data: ma200,     color:'#f44336', dash:[4,4], width:1 }
             ], rangeBounds()));
+        }
+        window.__trendCharts = [...chartsDrawn, ...forwardCharts];
+        const coverage = document.getElementById('chart-data-coverage');
+        if (coverage) {
+            const start = new Date(chartDataEnd - 5 * YEAR_MS).toISOString().slice(0, 10);
+            const available = new Date(chartDataEnd).toISOString().slice(0, 10);
+            const short = Object.entries(d || {}).filter(([key, series]) => {
+                if (!Array.isArray(series?.timestamps) || series.timestamps.length < 2) return false;
+                const ts = normalizeTs(series.timestamps);
+                return Math.max(...ts) - Math.min(...ts) < 4.5 * YEAR_MS;
+            }).map(([key]) => key.toUpperCase());
+            const limitation = short.length ? ` ${short.join('、')} 的來源歷史不足五年，圖表保留實際可取得範圍。` : '';
+            coverage.textContent = `日資料圖表以 ${available} 為最新基準，近五年區間起點：${start}。游標移到任一圖表，可同步對照其他圖表的同一時間點。${limitation}`;
         }
 
         // Shiller PE — 10 years
@@ -222,7 +320,7 @@
                 label, data: closes, borderColor: color,
                 borderWidth:1.5, pointRadius:0, fill:false, spanGaps:false
             }] },
-            options:{ responsive:true, maintainAspectRatio:false, plugins:{ legend:{display:false} },
+            options:{ responsive:true, maintainAspectRatio:false, interaction:{mode:'index', intersect:false}, plugins:{ legend:{display:false} },
                 scales:{ x: xScale, y:{ grid:{color:'#1a2a3a'} } } }
         });
     }
@@ -246,7 +344,7 @@
         return new Chart(document.getElementById(id), {
             type:'line',
             data:{ labels: timestamps.map(t=>new Date(t)), datasets: ds },
-            options:{ responsive:true, maintainAspectRatio:false, plugins:{ legend:{display:false} },
+            options:{ responsive:true, maintainAspectRatio:false, interaction:{mode:'index', intersect:false}, plugins:{ legend:{display:false} },
                 scales:{ x: xScale, y:{ grid:{color:'#1a2a3a'} } } }
         });
     }

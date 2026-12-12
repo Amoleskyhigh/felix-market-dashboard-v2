@@ -11,6 +11,11 @@ ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT = ROOT / "market-data-snapshot.json"
 FORWARD_PE = ROOT / "forward-pe-history.json"
 REPORT_TZ = ZoneInfo("America/Los_Angeles")
+MIN_TREND_BARS = 1100
+MIN_TREND_SPAN_DAYS = int(365.25 * 4.5)
+# BOXX launched later than the other ETF series; do not manufacture a
+# pre-inception history just to satisfy the five-year display window.
+SHORT_HISTORY_SERIES = {"boxx"}
 REQUIRED_SERIES = {
     "spy", "qqq", "smh", "igv", "spx", "ixic", "sox", "boxx", "qld",
     "qtum", "vix", "tnx", "copper", "dxy", "twd",
@@ -53,6 +58,15 @@ def check_snapshot(data):
             fail(f"{key}: timestamps/closes must be lists")
         if len(timestamps) != len(closes) or not timestamps:
             fail(f"{key}: timestamps/closes length mismatch or empty")
+        if key not in SHORT_HISTORY_SERIES and len(timestamps) < MIN_TREND_BARS:
+            fail(f"{key}: only {len(timestamps)} daily observations; expected at least {MIN_TREND_BARS} for the five-year trend view")
+        try:
+            normalized = [int(ts) * 1000 if int(ts) < 1_000_000_000_000 else int(ts) for ts in timestamps]
+            span_days = (max(normalized) - min(normalized)) / 86_400_000
+        except (TypeError, ValueError):
+            fail(f"{key}: invalid timestamp")
+        if key not in SHORT_HISTORY_SERIES and span_days < MIN_TREND_SPAN_DAYS:
+            fail(f"{key}: daily history spans only {span_days:.0f} days; expected at least {MIN_TREND_SPAN_DAYS}")
         if asset.get("status") == "unavailable":
             fail(f"{key}: required price series unavailable")
 
@@ -64,7 +78,7 @@ def check_snapshot(data):
     if sh_status == "unavailable":
         if sh_source != "failed" or shiller.get("current") is not None:
             fail("unavailable shiller has current data or non-failed source status")
-        if shiller.get("history") or shiller.get("dailyHistory"):
+        if shiller.get("history") or shiller.get("dailyHistory") != []:
             fail("unavailable shiller must not retain chart history")
     elif sh_status in {"available", "stale"}:
         if not isinstance(shiller.get("current"), (int, float)):
