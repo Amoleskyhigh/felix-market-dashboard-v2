@@ -102,7 +102,7 @@ def check_snapshot(data):
             fail("shiller freshness.isFresh mismatch")
         if (sh_status == "available") != expected_fresh:
             fail("shiller status/freshness mismatch")
-        if sh_source not in {"ok", "stale"}:
+        if sh_source not in {"ok", "stale", "snapshot-cache"}:
             fail("shiller sourceStatus mismatch")
         history_dates, _ = dated_rows(shiller.get("history"), "shiller.history")
         if as_of not in history_dates:

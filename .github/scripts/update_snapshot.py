@@ -562,6 +562,40 @@ def mark_shiller_unavailable(snap, error):
     snap.setdefault("sourceStatus", {})["shiller"] = "failed"
 
 
+def restore_shiller_from_history(snap, today_str, error):
+    """Restore the latest validated Shiller observation as an explicit stale cache."""
+    previous = snap.get("shiller", {})
+    history = normalize_dated_history(
+        previous.get("history", []) if isinstance(previous, dict) else []
+    )
+    if not history:
+        mark_shiller_unavailable(snap, error)
+        return False
+
+    latest = history[0]
+    latest_date = latest["date"]
+    age = max(0, (datetime.date.fromisoformat(today_str) -
+                  datetime.date.fromisoformat(latest_date)).days)
+    snap["shiller"] = {
+        "current": latest["value"],
+        "asOf": latest_date,
+        "status": "stale",
+        "source": previous.get("source", "snapshot-cache") if isinstance(previous, dict) else "snapshot-cache",
+        "sourceStatus": "snapshot-cache",
+        "error": str(error),
+        "history": history,
+        "dailyHistory": [],
+        "freshness": {
+            "asOf": latest_date,
+            "ageDays": age,
+            "maxAgeDays": SHILLER_FRESH_DAYS,
+            "isFresh": age <= SHILLER_FRESH_DAYS,
+        },
+    }
+    snap.setdefault("sourceStatus", {})["shiller"] = "snapshot-cache"
+    return True
+
+
 def valid_observation_date(value, today_str):
     """Return an ISO observation date, or None; never substitute today.
 
@@ -1059,7 +1093,12 @@ def main():
         snap["shiller"].pop("error", None)
         snap.setdefault("sourceStatus", {})["shiller"] = "ok" if cape_fresh else "stale"
     else:
-        mark_shiller_unavailable(snap, "Shiller PE source returned no current value")
+        # Preserve the previous validated history on transient source failure.
+        # The old implementation cleared the asset first, making fallback
+        # impossible and publishing an empty Shiller chart.
+        restore_shiller_from_history(
+            snap, today_str, "Live Shiller PE source unavailable; showing last valid monthly observation"
+        )
     new_hist = cape_data.get("history", {}) if cape_live_valid else {}
     if new_hist:
         existing_raw = snap["shiller"].get("history", [])
