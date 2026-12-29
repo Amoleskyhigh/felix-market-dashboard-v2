@@ -1117,7 +1117,7 @@ def main():
                 snap["shiller"]["asOf"] = latest_date
                 snap["shiller"]["status"] = "stale"
                 snap["shiller"]["error"] = "Live Shiller PE source unavailable; showing last valid monthly observation"
-                snap["sourceStatus"]["shiller"] = "stale"
+                snap["sourceStatus"]["shiller"] = "snapshot-cache"
                 age = max(0, (datetime.date.fromisoformat(today_str) - datetime.date.fromisoformat(latest_date)).days)
                 snap["shiller"]["freshness"] = {
                     "ageDays": age,

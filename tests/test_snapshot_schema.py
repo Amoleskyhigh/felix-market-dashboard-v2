@@ -100,8 +100,14 @@ def check_snapshot(data):
         expected_fresh = age <= freshness.get("maxAgeDays", -1)
         if freshness.get("isFresh") != expected_fresh:
             fail("shiller freshness.isFresh mismatch")
-        if (sh_status == "available") != expected_fresh:
-            fail("shiller status/freshness mismatch")
+        # A cached observation may still be within the age window while the
+        # live provider is unavailable.  Keep it visibly ``stale`` so the UI
+        # does not imply a successful live refresh; freshness describes only
+        # the observation age, not the transport status.
+        if sh_status == "available" and not expected_fresh:
+            fail("available shiller is older than maxAgeDays")
+        if sh_status == "stale" and sh_source not in {"stale", "snapshot-cache"}:
+            fail("stale shiller must identify a stale/cache source")
         if sh_source not in {"ok", "stale", "snapshot-cache"}:
             fail("shiller sourceStatus mismatch")
         history_dates, _ = dated_rows(shiller.get("history"), "shiller.history")
