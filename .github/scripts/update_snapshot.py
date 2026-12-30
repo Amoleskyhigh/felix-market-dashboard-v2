@@ -1165,19 +1165,26 @@ def main():
         merged.update({f"{k}-01" if len(k) == 7 else k: v for k, v in multpl_hist.items()})
         existing.update(merged)
         snap["shiller"]["history"] = [{"date": d, "value": v} for d, v in sorted(existing.items(), reverse=True) if v is not None]
-        if cape_live_valid and yale_hist:
-            overlap = set(yale_hist).intersection(multpl_hist)
+        if yale_hist:
+            # When Multpl is unavailable, compare Yale against the previous
+            # validated cache instead of silently losing the audit trail.
+            comparison = multpl_hist if multpl_hist else {
+                date: value for date, value in existing.items()
+                if date in yale_hist
+            }
+            overlap = set(yale_hist).intersection(comparison)
             mismatches = sum(
                 1 for date in overlap
-                if abs(float(yale_hist[date]) - float(multpl_hist[date])) > 0.05
+                if abs(float(yale_hist[date]) - float(comparison[date])) > 0.05
             )
             snap["shiller"]["crossCheck"] = {
                 "source": "Yale Shiller original workbook",
                 "asOf": max(yale_hist),
+                "comparedAgainst": "multpl" if multpl_hist else "snapshot-cache",
                 "overlapMonths": len(overlap),
                 "mismatchMonthsOver0_05": mismatches,
             }
-            log(f"Shiller Yale cross-check: {len(overlap)} overlaps, {mismatches} differences > 0.05")
+            log(f"Shiller Yale cross-check ({snap['shiller']['crossCheck']['comparedAgainst']}): {len(overlap)} overlaps, {mismatches} differences > 0.05")
     history_dates = [h.get("date") for h in snap["shiller"].get("history", []) if isinstance(h, dict) and h.get("date")]
     if history_dates:
         latest_date = max(history_dates)
