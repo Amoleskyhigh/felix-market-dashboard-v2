@@ -9,7 +9,8 @@ Data sources:
   - Alpha Vantage TIME_SERIES_DAILY: supplemental recent prices
   - yfinance                    : ^VIX, ^TNX, HG=F (Copper), DX-Y.NYB (DXY),
                                   Forward P/E
-  - public breadth pages        : ChartRow, TradingTwoHundred, StockCharts
+  - market breadth JSON         : History of Market, Pattern Vista,
+                                  ChartRow, TradingTwoHundred, StockCharts
   - FRED CSV                    : BAMLH0A0HYM2 (HY OAS)
   - multpl.com                  : Shiller CAPE (current + monthly history)
   - CNN Fear & Greed            : score, rating, history
@@ -222,6 +223,46 @@ def _breadth_page(url, pattern):
     return value, _breadth_date(raw)
 
 
+def fetch_history_of_market_breadth():
+    """Fetch the complete daily S&P 500 MA200 breadth JSON series.
+
+    History of Market publishes a machine-readable, CC BY 4.0 dataset with
+    500+ S&P 500 members and a continuous daily series.  Keep the attribution
+    in the source label because this data is republished by the dashboard.
+    """
+    url = "https://historyofmarket.com/api/sp500/breadth.json"
+    response = requests.get(url, headers={
+        "User-Agent": "Mozilla/5.0 (compatible; snapshot-bot/1.0)"
+    }, timeout=30)
+    response.raise_for_status()
+    payload = response.json()
+    if payload.get("index") != "S&P 500" or not isinstance(payload.get("series"), list):
+        raise ValueError("History of Market breadth payload has unexpected schema")
+    series = []
+    for row in payload["series"]:
+        try:
+            date_str = str(row["date"])
+            value = float(row["pct200"])
+            datetime.date.fromisoformat(date_str)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if 0 <= value <= 100:
+            series.append((date_to_ms(date_str), value))
+    series.sort(reverse=True)
+    if len(series) < 500:
+        raise ValueError(f"History of Market breadth series too short: {len(series)}")
+    latest_ts, latest_value = series[0]
+    latest_date = datetime.datetime.fromtimestamp(
+        latest_ts / 1000, tz=datetime.timezone.utc
+    ).strftime("%Y-%m-%d")
+    if not _valid_breadth(latest_value, datetime.date.fromisoformat(latest_date)):
+        raise ValueError(f"History of Market breadth stale: asOf={latest_date}")
+    members = payload.get("members", "unknown")
+    source = f"History of Market:S&P500 ({members} members; CC BY 4.0)"
+    log(f"breadth History of Market OK: pct={latest_value:.2f}%, asOf={latest_date}, rows={len(series)}")
+    return latest_value, series, source, latest_date
+
+
 def fetch_pattern_vista_breadth():
     """Fetch S&P 500 MA200 breadth from Pattern Vista's published table.
 
@@ -274,6 +315,10 @@ def fetch_pattern_vista_breadth():
 
 def fetch_breadth():
     """Fetch breadth with the same validated fallback chain as the daily report."""
+    try:
+        return fetch_history_of_market_breadth()
+    except Exception as e:
+        log(f"WARN breadth History of Market: {e}")
     try:
         return fetch_pattern_vista_breadth()
     except Exception as e:
