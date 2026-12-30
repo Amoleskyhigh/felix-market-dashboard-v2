@@ -422,6 +422,59 @@ def fetch_multpl_cape():
     return result
 
 
+def fetch_yale_cape():
+    """Fetch Robert Shiller's original monthly CAPE workbook from Yale.
+
+    Yale's workbook is a historical source, currently ending in 2023-09. It
+    is used for cross-checking and filling missing historical observations,
+    not as a replacement for a newer Multpl observation.
+    """
+    result = {"current": None, "current_date": None, "history": {}, "source": None}
+    endpoints = [
+        ("yale-shiller-xls", "http://www.econ.yale.edu/~shiller/data/ie_data.xls"),
+        ("yale-shiller-xls-https", "https://www.econ.yale.edu/~shiller/data/ie_data.xls"),
+    ]
+    for source, url in endpoints:
+        try:
+            import xlrd
+            response = requests.get(url, timeout=30, headers={
+                "User-Agent": "Mozilla/5.0 (compatible; snapshot-bot/1.0)"
+            })
+            response.raise_for_status()
+            workbook = xlrd.open_workbook(file_contents=response.content, on_demand=True)
+            if "Data" not in workbook.sheet_names():
+                raise ValueError("Yale workbook has no Data sheet")
+            sheet = workbook.sheet_by_name("Data")
+            if sheet.ncols <= 12 or sheet.cell_value(7, 12) != "CAPE":
+                raise ValueError("Yale workbook CAPE column layout changed")
+
+            history = {}
+            for row in range(8, sheet.nrows):
+                raw_date = sheet.cell_value(row, 0)
+                raw_cape = sheet.cell_value(row, 12)
+                if not isinstance(raw_date, (int, float)) or not isinstance(raw_cape, (int, float)):
+                    continue
+                year = int(raw_date)
+                month = int(round((raw_date - year) * 100))
+                if not (1800 <= year <= 2100 and 1 <= month <= 12 and raw_cape > 0):
+                    continue
+                history[f"{year:04d}-{month:02d}-01"] = float(raw_cape)
+            if not history:
+                raise ValueError("Yale workbook contained no dated CAPE rows")
+            latest = max(history)
+            result.update({
+                "current": history[latest],
+                "current_date": latest,
+                "history": history,
+                "source": source,
+            })
+            log(f"Yale Shiller CAPE OK: {latest} ({len(history)} monthly observations)")
+            return result
+        except Exception as e:
+            log(f"WARN Yale Shiller CAPE {source}: {e}")
+    return result
+
+
 def expand_monthly_cape_daily(history, through_date=None):
     """Create a daily display series by carrying each monthly CAPE forward.
 
@@ -1066,8 +1119,9 @@ def main():
             hy.pop("current", None)
             snap["sourceStatus"]["hyOAS"] = "failed"
 
-    log("Shiller CAPE (multpl.com) ...")
+    log("Shiller CAPE (Multpl + Yale cross-check) ...")
     cape_data = fetch_multpl_cape()
+    yale_data = fetch_yale_cape()
     snap.setdefault("shiller", {})
     cape_as_of = valid_observation_date(cape_data.get("current_date"), today_str)
     cape_value = cape_data.get("current")
@@ -1099,12 +1153,31 @@ def main():
         restore_shiller_from_history(
             snap, today_str, "Live Shiller PE source unavailable; showing last valid monthly observation"
         )
-    new_hist = cape_data.get("history", {}) if cape_live_valid else {}
-    if new_hist:
+    # Prefer Multpl when both sources contain the same month. Yale is the
+    # independent historical reference used to fill gaps and detect drift;
+    # it must never replace a newer Multpl observation silently.
+    multpl_hist = cape_data.get("history", {}) if cape_live_valid else {}
+    yale_hist = yale_data.get("history", {})
+    if multpl_hist or yale_hist:
         existing_raw = snap["shiller"].get("history", [])
         existing = {h.get("date"): h.get("value") for h in existing_raw if isinstance(h, dict) and h.get("date")} if isinstance(existing_raw, list) else dict(existing_raw)
-        existing.update({f"{k}-01" if len(k) == 7 else k: v for k, v in new_hist.items()})
+        merged = {f"{k}-01" if len(k) == 7 else k: v for k, v in yale_hist.items()}
+        merged.update({f"{k}-01" if len(k) == 7 else k: v for k, v in multpl_hist.items()})
+        existing.update(merged)
         snap["shiller"]["history"] = [{"date": d, "value": v} for d, v in sorted(existing.items(), reverse=True) if v is not None]
+        if cape_live_valid and yale_hist:
+            overlap = set(yale_hist).intersection(multpl_hist)
+            mismatches = sum(
+                1 for date in overlap
+                if abs(float(yale_hist[date]) - float(multpl_hist[date])) > 0.05
+            )
+            snap["shiller"]["crossCheck"] = {
+                "source": "Yale Shiller original workbook",
+                "asOf": max(yale_hist),
+                "overlapMonths": len(overlap),
+                "mismatchMonthsOver0_05": mismatches,
+            }
+            log(f"Shiller Yale cross-check: {len(overlap)} overlaps, {mismatches} differences > 0.05")
     history_dates = [h.get("date") for h in snap["shiller"].get("history", []) if isinstance(h, dict) and h.get("date")]
     if history_dates:
         latest_date = max(history_dates)
