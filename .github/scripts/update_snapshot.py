@@ -51,6 +51,7 @@ FIVE_YEAR_BARS = 1260
 MAX_CLOSES = FIVE_YEAR_BARS
 PRICE_FRESH_DAYS = 3
 HY_OAS_FRESH_DAYS = 7
+BREADTH_FRESH_DAYS = 7
 SHILLER_FRESH_DAYS = 45
 REPORT_TZ = ZoneInfo("America/Los_Angeles")
 REQUIRED_PRICE_SERIES = [
@@ -204,10 +205,10 @@ def _breadth_date(raw):
     return None
 
 
-def _valid_breadth(value, as_of):
+def _valid_breadth(value, as_of, max_age_days=BREADTH_FRESH_DAYS):
     today = report_date()
     age = (today - as_of).days if as_of else 999
-    return value is not None and 0 <= value <= 100 and as_of is not None and 0 <= age <= 3
+    return value is not None and 0 <= value <= 100 and as_of is not None and 0 <= age <= max_age_days
 
 
 def _breadth_page(url, pattern):
@@ -221,8 +222,63 @@ def _breadth_page(url, pattern):
     return value, _breadth_date(raw)
 
 
+def fetch_pattern_vista_breadth():
+    """Fetch S&P 500 MA200 breadth from Pattern Vista's published table.
+
+    The page publishes the latest exact percentage plus dated rows containing
+    above-count and valid-sample-count.  It is not the official SPXA200R
+    series, so the source name and coverage caveat remain explicit.
+    """
+    import re
+    url = "https://www.pattern-vista.com/market/stretch"
+    response = requests.get(url, headers={
+        "User-Agent": "Mozilla/5.0 (compatible; snapshot-bot/1.0)"
+    }, timeout=30)
+    response.raise_for_status()
+    raw = response.text
+    summary = re.search(
+        r"As of\s+(\d{4}-\d{2}-\d{2}),\s+(\d+)\s+of\s+(\d+)\s+covered stocks\s+\(([\d.]+)%\)",
+        raw,
+        re.I,
+    )
+    rows = re.findall(
+        r"<td[^>]*>(\d{4}-\d{2}-\d{2})</td><td[^>]*>(\d+)</td>"
+        r"<td[^>]*>(\d+)</td><td[^>]*>([\d.]+)%</td>",
+        raw,
+        re.I,
+    )
+    if not summary or not rows:
+        raise ValueError("Pattern Vista breadth table/summary not found")
+
+    as_of, above, sample, value = summary.groups()
+    as_date = datetime.date.fromisoformat(as_of)
+    value = float(value)
+    sample = int(sample)
+    if sample < 450:
+        raise ValueError(f"Pattern Vista sample too small: {sample}")
+    if not _valid_breadth(value, as_date):
+        raise ValueError(f"Pattern Vista breadth stale: asOf={as_of}")
+
+    series = []
+    for date_str, above_count, valid_count, _rounded_share in rows:
+        valid_count = int(valid_count)
+        if valid_count <= 0:
+            continue
+        series.append((date_to_ms(date_str), round(int(above_count) / valid_count * 100, 2)))
+    series = sorted(series, reverse=True)
+    # Use the page's exact summary value for the latest observation.
+    series = [(date_to_ms(as_of), value)] + [row for row in series if row[0] != date_to_ms(as_of)]
+    log(f"breadth Pattern Vista OK: pct={value:.2f}%, asOf={as_of}, sample={sample}, rows={len(series)}")
+    return value, series, f"Pattern Vista:S&P500 covered ({sample})", as_of
+
+
 def fetch_breadth():
     """Fetch breadth with the same validated fallback chain as the daily report."""
+    try:
+        return fetch_pattern_vista_breadth()
+    except Exception as e:
+        log(f"WARN breadth Pattern Vista: {e}")
+
     sources = [
         ("ChartRow:S&P500 market breadth", "https://chartrow.com/sp500/market-breadth",
          r"(\d+(?:\.\d+)?)%\s*of\s*eligible\s*members"),
@@ -1053,9 +1109,14 @@ def main():
         breadth = snap["breadth"]
         breadth["pct"] = breadth_pct if breadth_pct is not None else breadth_series[0][1]
         fresh_rows = [
-            {"date": breadth_as_of, "value": round(breadth_pct, 2)}
+            {
+                "date": datetime.datetime.fromtimestamp(ts / 1000, tz=datetime.timezone.utc).strftime("%Y-%m-%d"),
+                "value": round(value, 2),
+            }
+            for ts, value in breadth_series
         ]
-        old_history = [h for h in breadth.get("history", []) if h.get("date") != breadth_as_of]
+        fresh_dates = {row["date"] for row in fresh_rows}
+        old_history = [h for h in breadth.get("history", []) if h.get("date") not in fresh_dates]
         breadth["history"] = fresh_rows + old_history
         breadth["history"].sort(key=lambda item: item["date"], reverse=True)
         breadth["asOf"] = breadth["history"][0]["date"]
